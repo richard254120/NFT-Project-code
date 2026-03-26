@@ -1,79 +1,114 @@
-#[allow(duplicate_alias)]
-module simple_nft::simple_nft {
-    use std::string;
+module simple_nft::secure_nft {
+
+    use std::string::{Self, String};
     use sui::package;
     use sui::display;
-    use sui::object::UID;
-    use sui::tx_context::TxContext;
+    use sui::event;
 
-    // One-Time Witness struct - must match module name in uppercase
-    public struct SIMPLE_NFT has drop {}
+    /// One-Time Witness
+    public struct SECURE_NFT has drop {}
 
-    public struct SimpleNFT has key, store {
+    /// NFT Object
+    public struct NFT has key, store {
         id: UID,
-        name: string::String,
-        description: string::String,
-        image_url: string::String,
+        name: String,
+        description: String,
+        image_url: String,
     }
 
-    // The OTW is automatically passed to init by the Sui runtime
-    fun init(otw: SIMPLE_NFT, ctx: &mut TxContext) {
-        // Claim the publisher object using the OTW
+    /// Admin Capability
+    public struct AdminCap has key, store {
+        id: UID
+    }
+
+    /// Supply Control
+    public struct Supply has key, store {
+        id: UID,
+        count: u64,
+        max: u64
+    }
+
+    /// Mint Event
+    public struct MintEvent has copy, drop {
+        minter: address,
+        name: String
+    }
+
+    /// INIT
+    fun init(otw: SECURE_NFT, ctx: &mut TxContext) {
+
         let publisher = package::claim(otw, ctx);
-        
-        // Create a display object for the NFT
-        let mut display = display::new<SimpleNFT>(&publisher, ctx);
-        
-        // Set up display fields
-        display.add(
-            string::utf8(b"name"),
-            string::utf8(b"{name}")
-        );
-        display.add(
-            string::utf8(b"description"),
-            string::utf8(b"{description}")
-        );
-        display.add(
-            string::utf8(b"image_url"),
-            string::utf8(b"{image_url}")
-        );
-        
-        // Update the display object
-        display.update_version();
-        
-        // Transfer publisher and display to sender
-        sui::transfer::public_transfer(publisher, sui::tx_context::sender(ctx));
-        sui::transfer::public_transfer(display, sui::tx_context::sender(ctx));
+
+        let mut disp = display::new<NFT>(&publisher, ctx);
+
+        disp.add(string::utf8(b"name"), string::utf8(b"{name}"));
+        disp.add(string::utf8(b"description"), string::utf8(b"{description}"));
+        disp.add(string::utf8(b"image_url"), string::utf8(b"{image_url}"));
+
+        disp.update_version();
+
+        let admin = AdminCap { id: object::new(ctx) };
+
+        let supply = Supply {
+            id: object::new(ctx),
+            count: 0,
+            max: 100
+        };
+
+        let sender = tx_context::sender(ctx);
+
+        transfer::public_transfer(publisher, sender);
+        transfer::public_transfer(disp, sender);
+        transfer::public_transfer(admin, sender);
+        transfer::public_transfer(supply, sender);
     }
 
-    // Mint a new NFT
-    public entry fun mint_nft(
+    /// 🔐 MINT (BEST PRACTICE VERSION)
+    public fun mint_nft(
+        admin: &AdminCap,
+        supply: &mut Supply,
         name: vector<u8>,
         description: vector<u8>,
         image_url: vector<u8>,
         ctx: &mut TxContext
-    ) {
-        let nft = SimpleNFT {
-            id: sui::object::new(ctx),
+    ): NFT {
+
+        let _ = admin;
+
+        assert!(supply.count < supply.max, 0);
+
+        assert!(vector::length(&name) > 0, 1);
+        assert!(vector::length(&description) > 0, 2);
+        assert!(vector::length(&image_url) > 0, 3);
+
+        let nft = NFT {
+            id: object::new(ctx),
             name: string::utf8(name),
             description: string::utf8(description),
             image_url: string::utf8(image_url),
         };
-        sui::transfer::public_transfer(nft, sui::tx_context::sender(ctx));
+
+        supply.count = supply.count + 1;
+
+        let sender = tx_context::sender(ctx);
+
+        event::emit(MintEvent {
+            minter: sender,
+            name: nft.name
+        });
+
+        // ✅ RETURN instead of transfer
+        nft
     }
 
-    // Transfer NFT to another address
-    public entry fun transfer_nft(
-        nft: SimpleNFT,
-        recipient: address,
-    ) {
-        
-        sui::transfer::public_transfer(nft, recipient);
+    /// Transfer (caller decides)
+    public fun transfer_nft(nft: NFT, recipient: address) {
+        transfer::public_transfer(nft, recipient);
     }
 
-    // Burn/delete an NFT
-    public entry fun burn_nft(nft: SimpleNFT) {
-        let SimpleNFT { id, name: _, description: _, image_url: _ } = nft;
-        sui::object::delete(id);
+    /// Burn
+    public fun burn_nft(nft: NFT) {
+        let NFT { id, name: _, description: _, image_url: _ } = nft;
+        object::delete(id);
     }
 }
